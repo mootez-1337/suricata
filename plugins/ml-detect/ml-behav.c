@@ -61,6 +61,7 @@ static struct {
     bool beacon_enabled;
     intmax_t beacon_history;
     intmax_t beacon_min_flows;
+    intmax_t beacon_min_sizes;
     double beacon_min_interval, beacon_max_interval;
     double beacon_max_interval_cv, beacon_max_size_cv;
     intmax_t beacon_max_entries;
@@ -75,6 +76,7 @@ static struct {
     .beacon_enabled = true,
     .beacon_history = 12,
     .beacon_min_flows = 8,
+    .beacon_min_sizes = 3,
     .beacon_min_interval = 2.0,
     .beacon_max_interval = 3600.0,
     .beacon_max_interval_cv = 0.25,
@@ -363,16 +365,17 @@ bool MlBehavFlowStart(const uint8_t *key, int dport, double t, MlBeaconHit *hit)
     b->start[pos] = t;
     b->n++;
 
-    /* sizes come from flow records; wait for a few before judging */
+    /* sizes come from flow records, which are logged later: wait for min-sizes of
+     * them before judging (0: judge on timing alone until sizes are known) */
     /* judge the most recent `hist` starts */
     const int k = b->n < hist ? b->n : hist;
     const double *w = b->start + (b->n - k);
-    if (k >= bcfg.beacon_min_flows && b->ns >= 3) {
+    if (k >= bcfg.beacon_min_flows && b->ns >= bcfg.beacon_min_sizes) {
         double iv[BEACON_MAX_HISTORY], mean;
         for (int i = 0; i + 1 < k; i++)
             iv[i] = w[i + 1] - w[i];
         const double icv = Cv(iv, k - 1, &mean);
-        const double scv = Cv(b->size, b->ns, NULL);
+        const double scv = b->ns > 0 ? Cv(b->size, b->ns, NULL) : 0.0;
         if (mean >= bcfg.beacon_min_interval && mean <= bcfg.beacon_max_interval &&
                 icv <= bcfg.beacon_max_interval_cv && scv <= bcfg.beacon_max_size_cv) {
             fired = true;
@@ -450,6 +453,7 @@ void MlBehavReadConfig(void)
         bcfg.beacon_enabled = b;
     GetInt("ml-detect.beacon.history", &bcfg.beacon_history, 3, BEACON_MAX_HISTORY);
     GetInt("ml-detect.beacon.min-flows", &bcfg.beacon_min_flows, 3, bcfg.beacon_history);
+    GetInt("ml-detect.beacon.min-sizes", &bcfg.beacon_min_sizes, 0, bcfg.beacon_history);
     GetDouble("ml-detect.beacon.min-interval", &bcfg.beacon_min_interval);
     GetDouble("ml-detect.beacon.max-interval", &bcfg.beacon_max_interval);
     GetDouble("ml-detect.beacon.max-interval-cv", &bcfg.beacon_max_interval_cv);

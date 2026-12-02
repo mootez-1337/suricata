@@ -113,6 +113,10 @@ All settings are optional:
       # Connections judged per decision (at most 24), and the minimum needed
       history: 12
       min-flows: 8
+      # Request sizes (from flow records, logged when flows end or time
+      # out) needed before judging. 0 judges on timing alone until sizes
+      # are known.
+      min-sizes: 3
       # Mean interval range in seconds
       min-interval: 2
       max-interval: 3600
