@@ -1,7 +1,8 @@
 # ml-detect
 
 Behavioural detection plugin: scores every flow record with a gradient boosted
-tree model compiled to C, and adds the `ml.score` rule keyword.
+tree model compiled to C, runs two rule-based detectors (DNS tunnel, beacon),
+and adds the `ml.score` and `ml.detector` rule keywords.
 
 User documentation: `doc/userguide/plugins/ml-detect.rst`.
 
@@ -17,11 +18,12 @@ make
 
 | file | what |
 |---|---|
-| `ml-detect.c` | the plugin: EVE hook, feature extraction, host tables, `ml.score` |
+| `ml-detect.c` | the plugin: EVE and flow hooks, feature extraction, host tables, keywords |
+| `ml-behav.c`, `ml-behav.h` | DNS tunnel and beacon detectors |
 | `ml_model.c`, `ml_model.h` | the model, **generated** by `onnx2c.py`; do not edit |
 | `onnx2c.py` | compiles a LightGBM ONNX export into dependency-free C |
 | `model-card.json` | model card: feature order, training data, metrics, thresholds (`tiers`) |
-| `ml-detect.rules` | example rule (sid 9000010) |
+| `ml-detect.rules` | example rules (sids 9000010-9000012) |
 
 ## Regenerating the model
 

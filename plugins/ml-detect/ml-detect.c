@@ -45,6 +45,7 @@
 #include "detect-engine-helper.h"
 #include "detect-parse.h"
 #include "flow.h"
+#include "flow-callbacks.h"
 #include "flow-storage.h"
 #include "output-eve.h"
 #include "util-debug.h"
@@ -57,6 +58,7 @@
 #include <time.h>
 
 #include "ml_model.h"
+#include "ml-behav.h"
 
 #define ML_MODEL_NAME "own-gbdt-eve-v2"
 
@@ -93,6 +95,7 @@ static struct {
 
 static SCFlowStorageId flow_storage_id = { .id = -1 };
 static uint16_t ml_score_kw_id = UINT16_MAX;
+static uint16_t ml_detector_kw_id = UINT16_MAX;
 
 /* ------------------------------------------------------------- tiny hash map
  * Keys: 17 bytes (family byte + 16 address bytes, or 0xff + port). Chained. */
@@ -107,7 +110,9 @@ typedef struct HEnt_ {
     void *val;   /* host window */
     /* host verdict table only */
     float score;
-    double t;
+    double score_t;             /* last model verdict */
+    double det_t[ML_DET_COUNT]; /* last hit of each behavioural detector */
+    double t;                   /* last update of any kind (LRU / expiry) */
     struct HEnt_ *lru_prev, *lru_next;
 } HEnt;
 
@@ -404,10 +409,16 @@ static void ScoreEvict(HEnt *e)
     SCFree(HUnlink(&scores, &e->k));
 }
 
-static void HostScoreSet(const char *ip, float score, double t)
+#define NEVER (-1e300)
+
+/**
+ * \brief record a host verdict
+ * \param score model score, or < 0 for none
+ * \param det behavioural detector that fired (ML_DET_*), or -1 for none
+ */
+static void HostVerdictSetKey(const Key *kp, double t, float score, int det)
 {
-    Key k;
-    KeyFromIpStr(ip, &k);
+    const Key k = *kp;
     pthread_rwlock_wrlock(&score_lock);
     HEnt *e = HGet(&scores, &k);
     if (e == NULL) {
@@ -417,25 +428,39 @@ static void HostScoreSet(const char *ip, float score, double t)
         /* still full: evict the least recently updated host */
         while (score_cold && (intmax_t)scores.n >= cfg.max_score_hosts)
             ScoreEvict(score_cold);
-        bool created;
-        e = HPut(&scores, &k, &created);
+        e = HPut(&scores, &k, NULL);
         if (e == NULL) {
             pthread_rwlock_unlock(&score_lock);
             return;
         }
-        e->score = score;
+        e->score = 0.0f;
+        e->score_t = NEVER;
+        for (int i = 0; i < ML_DET_COUNT; i++)
+            e->det_t[i] = NEVER;
         e->t = t;
-        ScoreLruPushHot(e);
     } else {
-        /* max over the TTL window: one benign-looking flow does not clear a scanner */
-        if (t - e->t > cfg.host_ttl || score > e->score)
-            e->score = score;
+        ScoreLruUnlink(e);
         if (t > e->t)
             e->t = t;
-        ScoreLruUnlink(e);
-        ScoreLruPushHot(e);
     }
+    if (score >= 0) {
+        /* max over the TTL window: one benign-looking flow does not clear a scanner */
+        if (t - e->score_t > cfg.host_ttl || score > e->score)
+            e->score = score;
+        if (t > e->score_t)
+            e->score_t = t;
+    }
+    if (det >= 0 && det < ML_DET_COUNT && t > e->det_t[det])
+        e->det_t[det] = t;
+    ScoreLruPushHot(e);
     pthread_rwlock_unlock(&score_lock);
+}
+
+static void HostVerdictSet(const char *ip, double t, float score, int det)
+{
+    Key k;
+    KeyFromIpStr(ip, &k);
+    HostVerdictSetKey(&k, t, score, det);
 }
 
 static float HostScoreGet(const Key *k, double now)
@@ -443,10 +468,25 @@ static float HostScoreGet(const Key *k, double now)
     float s = 0.0f;
     pthread_rwlock_rdlock(&score_lock);
     const HEnt *e = HGet(&scores, k);
-    if (e && now - e->t <= cfg.host_ttl)
+    if (e && now - e->score_t <= cfg.host_ttl)
         s = e->score;
     pthread_rwlock_unlock(&score_lock);
     return s;
+}
+
+/** \brief bit mask of the detectors that fired for this host within host-ttl */
+static int HostDetectorsGet(const Key *k, double now)
+{
+    int mask = 0;
+    pthread_rwlock_rdlock(&score_lock);
+    const HEnt *e = HGet(&scores, k);
+    if (e) {
+        for (int i = 0; i < ML_DET_COUNT; i++)
+            if (now - e->det_t[i] <= cfg.host_ttl)
+                mask |= 1 << i;
+    }
+    pthread_rwlock_unlock(&score_lock);
+    return mask;
 }
 
 /* -------------------------------------------------------- per-flow storage */
@@ -459,6 +499,8 @@ typedef struct {
     char *url;
     char *ua;
     int64_t status;
+    bool beacon; /* the beacon detector fired when this flow started */
+    MlBeaconHit bh;
 } MlFlow;
 
 static void MlFlowFree(void *ptr)
@@ -555,6 +597,11 @@ static double StrLen(const char *s)
     return s ? (double)Utf8Decode(s, tl_cp, MAX_CODEPOINTS) : 0.0;
 }
 
+double MlStrLen(const char *s)
+{
+    return StrLen(s);
+}
+
 /* Shannon entropy over code points, summed in first-occurrence order (bit-exact
  * with the training pipeline) */
 static double Entropy(const char *s)
@@ -580,6 +627,11 @@ static double Entropy(const char *s)
         sum += pk * log2(pk);
     }
     return -sum;
+}
+
+double MlEntropy(const char *s)
+{
+    return Entropy(s);
 }
 
 /* ------------------------------------------------------------- features */
@@ -700,13 +752,52 @@ static void OnAlert(const json_t *ev, Flow *f, SCJsonBuilder *jb)
     KeyFromIpStr(src, &ks);
     KeyFromIpStr(dst, &kd);
     const float ss = HostScoreGet(&ks, now), ds = HostScoreGet(&kd, now);
-    if (ss > 0 || ds > 0) {
+    const int sdet = HostDetectorsGet(&ks, now), ddet = HostDetectorsGet(&kd, now);
+    if (ss > 0 || ds > 0 || sdet || ddet) {
         SCJbOpenObject(jb, "ml");
         SCJbSetString(jb, "model", ML_MODEL_NAME);
         SCJbSetFloat(jb, "src_host_score", ss);
         SCJbSetFloat(jb, "dest_host_score", ds);
+        const int masks[2] = { sdet, ddet };
+        const char *names[2] = { "src_host_detectors", "dest_host_detectors" };
+        for (int side = 0; side < 2; side++) {
+            if (masks[side] == 0)
+                continue;
+            SCJbOpenArray(jb, names[side]);
+            for (int i = 0; i < ML_DET_COUNT; i++)
+                if (masks[side] & (1 << i))
+                    SCJbAppendString(jb, ML_DET_NAMES[i]);
+            SCJbClose(jb);
+        }
         SCJbClose(jb);
     }
+}
+
+/** \brief DNS tunnel detector, on every DNS request record */
+static void OnDnsDetect(const json_t *ev, SCJsonBuilder *jb)
+{
+    const json_t *d = json_object_get(ev, "dns");
+    const char *type = JStr(d, "type", NULL);
+    if (type == NULL || strcmp(type, "request") != 0)
+        return;
+    const char *q = JStr(d, "rrname", NULL);
+    const json_t *qs = json_object_get(d, "queries");
+    if (json_array_size(qs) > 0)
+        q = JStr(json_array_get(qs, 0), "rrname", NULL);
+    double t;
+    const char *src = JStr(ev, "src_ip", NULL);
+    if (q == NULL || src == NULL || !ParseTs(JStr(ev, "timestamp", NULL), &t))
+        return;
+    char base[256];
+    const int n = MlBehavDnsRequest(src, q, t, base, sizeof(base));
+    if (n == 0)
+        return;
+    SCJbOpenObject(jb, "ml");
+    SCJbSetString(jb, "detector", ML_DET_NAMES[ML_DET_DNS_TUNNEL]);
+    SCJbSetString(jb, "domain", base);
+    SCJbSetUint(jb, "queries_in_window", (uint64_t)n);
+    SCJbClose(jb);
+    HostVerdictSet(src, t, -1.0f, ML_DET_DNS_TUNNEL);
 }
 
 static void OnAppLayer(const json_t *ev, const char *et, Flow *f)
@@ -746,6 +837,8 @@ static void OnAppLayer(const json_t *ev, const char *et, Flow *f)
     }
 }
 
+static bool BeaconKeyFromEve(const json_t *ev, int dport, uint8_t key[ML_BEACON_KEY_LEN]);
+
 static void OnFlow(const json_t *ev, Flow *f, SCJsonBuilder *jb)
 {
     MlFlow *meta = f ? MlFlowGet(f, false) : NULL;
@@ -753,23 +846,96 @@ static void OnFlow(const json_t *ev, Flow *f, SCJsonBuilder *jb)
     double end;
     if (!EveVector(ev, meta, x, &end)) /* every flow feeds the host context */
         return;
-    const json_t *alerted = json_object_get(json_object_get(ev, "flow"), "alerted");
+    const char *src = JStr(ev, "src_ip", "");
+    const json_t *fl = json_object_get(ev, "flow");
+
+    /* beacon detector: request size and protocol of every flow (the start
+     * times were taken in OnFlowInit) */
+    uint8_t bkey[ML_BEACON_KEY_LEN];
+    const int dport = (int)JNum(ev, "dest_port", 0);
+    if (BeaconKeyFromEve(ev, dport, bkey))
+        MlBehavFlowEnd(
+                bkey, dport, JStr(ev, "app_proto", NULL), end, JNum(fl, "bytes_toserver", 0));
+    const bool beacon = meta && meta->beacon;
+
     SCJbOpenObject(jb, "ml");
     SCJbSetString(jb, "model", ML_MODEL_NAME);
-    if (json_is_true(alerted) && meta && meta->sig) {
+    float s = -1.0f;
+    if (json_is_true(json_object_get(fl, "alerted")) && meta && meta->sig) {
         SCJbSetString(jb, "label", "signature"); /* fast path already caught it */
-        SCJbClose(jb);
-        return;
+    } else {
+        s = ml_model_score(x);
+        const char *label = s >= cfg.alert_thr   ? "anomalous"
+                            : s >= cfg.event_thr ? "suspicious"
+                                                 : "normal";
+        SCJbSetFloat(jb, "score", round((double)s * 1e6) / 1e6);
+        SCJbSetString(jb, "label", label);
     }
-    const float s = ml_model_score(x);
-    const char *label = s >= cfg.alert_thr   ? "anomalous"
-                        : s >= cfg.event_thr ? "suspicious"
-                                             : "normal";
-    SCJbSetFloat(jb, "score", round((double)s * 1e6) / 1e6);
-    SCJbSetString(jb, "label", label);
+    if (beacon) {
+        SCJbSetString(jb, "detector", ML_DET_NAMES[ML_DET_BEACON]);
+        SCJbOpenObject(jb, "beacon");
+        SCJbSetFloat(jb, "interval", round(meta->bh.interval * 1e3) / 1e3);
+        SCJbSetFloat(jb, "interval_cv", round(meta->bh.interval_cv * 1e4) / 1e4);
+        SCJbSetFloat(jb, "size_cv", round(meta->bh.size_cv * 1e4) / 1e4);
+        SCJbSetUint(jb, "flows", (uint64_t)meta->bh.flows);
+        SCJbClose(jb);
+    }
     SCJbClose(jb);
     if (s >= cfg.event_thr)
-        HostScoreSet(JStr(ev, "src_ip", ""), s, end);
+        HostVerdictSet(src, end, s, -1);
+}
+
+static int ProtoNum(const char *proto)
+{
+    static const struct {
+        const char *name;
+        int num;
+    } t[] = { { "TCP", 6 }, { "UDP", 17 }, { "ICMP", 1 }, { "IPv6-ICMP", 58 }, { "SCTP", 132 } };
+    for (size_t i = 0; proto && i < ARRAY_SIZE(t); i++)
+        if (strcmp(proto, t[i].name) == 0)
+            return t[i].num;
+    return 0;
+}
+
+/** \brief beacon pair key of a flow record; false if the addresses do not parse */
+static bool BeaconKeyFromEve(const json_t *ev, int dport, uint8_t key[ML_BEACON_KEY_LEN])
+{
+    uint8_t s[16] = { 0 }, d[16] = { 0 };
+    const char *src = JStr(ev, "src_ip", ""), *dst = JStr(ev, "dest_ip", "");
+    int fam;
+    if (inet_pton(AF_INET, src, s) == 1 && inet_pton(AF_INET, dst, d) == 1)
+        fam = 4;
+    else if (inet_pton(AF_INET6, src, s) == 1 && inet_pton(AF_INET6, dst, d) == 1)
+        fam = 6;
+    else
+        return false;
+    MlBeaconKey(key, fam, s, d, dport, ProtoNum(JStr(ev, "proto", NULL)));
+    return true;
+}
+
+/** \brief flow created (worker thread, packet order): beacon start times */
+static void OnFlowInit(ThreadVars *tv, Flow *f, const Packet *p, void *user)
+{
+    if (f == NULL || p == NULL || !(PacketIsIPv4(p) || PacketIsIPv6(p)))
+        return;
+    uint8_t s[16] = { 0 }, d[16] = { 0 };
+    const int fam = PacketIsIPv4(p) ? 4 : 6;
+    memcpy(s, p->src.address.address_un_data8, fam == 4 ? 4 : 16);
+    memcpy(d, p->dst.address.address_un_data8, fam == 4 ? 4 : 16);
+    uint8_t key[ML_BEACON_KEY_LEN];
+    MlBeaconKey(key, fam, s, d, p->dp, p->proto);
+    const double t = (double)SCTIME_SECS(p->ts) + (double)SCTIME_USECS(p->ts) / 1e6;
+    MlBeaconHit bh;
+    if (!MlBehavFlowStart(key, p->dp, t, &bh))
+        return;
+    MlFlow *m = MlFlowGet(f, true);
+    if (m) {
+        m->beacon = true;
+        m->bh = bh;
+    }
+    Key hk;
+    KeyFromAddr(&p->src, &hk);
+    HostVerdictSetKey(&hk, t, -1.0f, ML_DET_BEACON);
 }
 
 enum { ET_OTHER, ET_FLOW, ET_ALERT, ET_DNS, ET_TLS, ET_HTTP };
@@ -808,7 +974,7 @@ static void EveCallback(ThreadVars *tv, const Packet *p, Flow *f, SCJsonBuilder 
     const size_t len = SCJbLen(jb);
     const uint8_t *ptr = SCJbPtr(jb);
     const int et = SniffEventType(ptr, len);
-    if (et == ET_OTHER || (f == NULL && et != ET_FLOW && et != ET_ALERT))
+    if (et == ET_OTHER || (f == NULL && et != ET_FLOW && et != ET_ALERT && et != ET_DNS))
         return;
     /* the builder holds the record minus its final '}': parse exactly what EVE will contain */
     char *buf = SCMalloc(len + 2);
@@ -832,7 +998,9 @@ static void EveCallback(ThreadVars *tv, const Packet *p, Flow *f, SCJsonBuilder 
             OnAlert(ev, f, jb);
             break;
         case ET_DNS:
-            OnAppLayer(ev, "dns", f);
+            if (f)
+                OnAppLayer(ev, "dns", f);
+            OnDnsDetect(ev, jb);
             break;
         case ET_TLS:
             OnAppLayer(ev, "tls", f);
@@ -974,6 +1142,100 @@ static void MlScoreRegister(void)
     SCDetectHelperKeywordPacketMatchRegister(ml_score_kw_id, MlScoreMatch);
 }
 
+/* --------------------------------------------------- ml.detector keyword
+ *   ml.detector:dns_tunnel;        a detector fired for the source host (default)
+ *   ml.detector:beacon,dst;        ... for the destination host
+ *   ml.detector:beacon,either;     ... for either host
+ * within the last host-ttl seconds. */
+typedef struct {
+    int det;
+    int side; /* 0 src, 1 dst, 2 either */
+} MlDetectorData;
+
+static int MlDetectorMatch(
+        DetectEngineThreadCtx *det_ctx, Packet *p, const Signature *s, const SigMatchCtx *ctx)
+{
+    const MlDetectorData *d = (const MlDetectorData *)ctx;
+    const double now = (double)SCTIME_SECS(p->ts);
+    Key k;
+    if (d->side != 1) {
+        KeyFromAddr(&p->src, &k);
+        if (HostDetectorsGet(&k, now) & (1 << d->det))
+            return 1;
+    }
+    if (d->side != 0) {
+        KeyFromAddr(&p->dst, &k);
+        if (HostDetectorsGet(&k, now) & (1 << d->det))
+            return 1;
+    }
+    return 0;
+}
+
+static int MlDetectorSetup(DetectEngineCtx *de_ctx, Signature *s, const char *arg)
+{
+    char buf[64];
+    MlDetectorData *d = NULL;
+    if (arg == NULL || strlcpy(buf, arg, sizeof(buf)) >= sizeof(buf))
+        goto bad;
+    d = SCCalloc(1, sizeof(*d));
+    if (d == NULL)
+        return -1;
+    char *name = buf, *side = strchr(buf, ',');
+    if (side) {
+        *side++ = '\0';
+        while (*side == ' ')
+            side++;
+        if (strcmp(side, "src") == 0)
+            d->side = 0;
+        else if (strcmp(side, "dst") == 0)
+            d->side = 1;
+        else if (strcmp(side, "either") == 0)
+            d->side = 2;
+        else
+            goto bad;
+    }
+    while (*name == ' ')
+        name++;
+    char *e = name + strlen(name);
+    while (e > name && e[-1] == ' ')
+        *--e = '\0';
+    d->det = -1;
+    for (int i = 0; i < ML_DET_COUNT; i++)
+        if (strcmp(name, ML_DET_NAMES[i]) == 0)
+            d->det = i;
+    if (d->det < 0)
+        goto bad;
+    if (SCSigMatchAppendSMToList(
+                de_ctx, s, ml_detector_kw_id, (SigMatchCtx *)d, DETECT_SM_LIST_MATCH) == NULL) {
+        SCFree(d);
+        return -1;
+    }
+    return 0;
+bad:
+    SCFree(d);
+    SCLogError("ml.detector: invalid argument \"%s\" (expected dns_tunnel or beacon, "
+               "optionally followed by ,src ,dst or ,either)",
+            arg ? arg : "");
+    return -1;
+}
+
+static void MlDetectorRegister(void)
+{
+    SCSigTableAppLiteElmt kw = {
+        .name = "ml.detector",
+        .desc = "match hosts flagged by an ml-detect behavioural detector",
+        .url = "/plugins/ml-detect.html#ml-detector",
+        .flags = SIGMATCH_QUOTES_OPTIONAL,
+        .Setup = MlDetectorSetup,
+        .Free = MlScoreFree,
+    };
+    ml_detector_kw_id = SCDetectHelperKeywordRegister(&kw);
+    if (ml_detector_kw_id == UINT16_MAX) {
+        FatalError("ml-detect: failed to register the ml.detector keyword");
+    }
+    SCDetectHelperKeywordPacketMatchRegister(ml_detector_kw_id, MlDetectorMatch);
+}
+
 /* --------------------------------------------------------------- plugin */
 static void ReadConfig(void)
 {
@@ -1001,15 +1263,17 @@ static void ReadConfig(void)
     if (cfg.window != 60.0)
         SCLogWarning("ml-detect: window %.0fs differs from the 60s the model was trained with",
                 cfg.window);
+    MlBehavReadConfig();
 }
 
 static void MlDetectInit(void)
 {
     ReadConfig();
-    /* the keyword is registered even when disabled, so rules using it still load */
+    /* the keywords are registered even when disabled, so rules using them still load */
     MlScoreRegister();
+    MlDetectorRegister();
     if (!cfg.enabled) {
-        SCLogNotice("ml-detect: disabled by config (ml.score always 0)");
+        SCLogNotice("ml-detect: disabled by config (ml.score and ml.detector never match)");
         return;
     }
     flow_storage_id = SCFlowStorageRegister("ml-detect", MlFlowFree);
@@ -1021,17 +1285,21 @@ static void MlDetectInit(void)
         SCLogError("ml-detect: cannot register EVE callback; disabled");
         return;
     }
+    if (!SCFlowRegisterInitCallback(OnFlowInit, NULL)) {
+        SCLogError("ml-detect: cannot register flow init callback; beacon detector disabled");
+    }
     SCLogNotice("ml-detect: model %s (%s, sha256 %.16s), %d features, alert>=%.4f "
                 "event>=%.4f, host-ttl %.0fs, max-score-hosts %jd",
             ML_MODEL_NAME, ML_MODEL_SOURCE, ML_MODEL_SHA256, ML_MODEL_NFEATURES, cfg.alert_thr,
             cfg.event_thr, cfg.host_ttl, cfg.max_score_hosts);
+    MlBehavLogConfig();
 }
 
 const SCPlugin PluginRegistration = {
     .version = SC_API_VERSION,
     .suricata_version = SC_PACKAGE_VERSION,
     .name = "ml-detect",
-    .plugin_version = "0.2.0",
+    .plugin_version = "0.3.0",
     .author = "suricata-ml",
     .license = "GPLv2",
     .Init = MlDetectInit,
