@@ -603,23 +603,38 @@ double MlStrLen(const char *s)
 }
 
 /* Shannon entropy over code points, summed in first-occurrence order (bit-exact
- * with the training pipeline) */
+ * with the training pipeline).
+ *
+ * The strings are attacker-controlled (DNS names, TLS SNI, ...), so distinct
+ * code points are looked up in a hash table, not by scanning the ones seen so
+ * far: a linear scan is quadratic, about 23 ms for 4096 distinct code points.
+ * The table is open addressing, at most half full; slots are marked with a
+ * per-call generation so that it never needs clearing. */
+#define ENT_HSIZE 8192 /* power of two, >= 2 * MAX_CODEPOINTS */
 static double Entropy(const char *s)
 {
-    static __thread uint32_t uniq[MAX_CODEPOINTS];
-    static __thread int cnt[MAX_CODEPOINTS];
+    static __thread uint32_t cnt[MAX_CODEPOINTS];
+    static __thread uint32_t h_cp[ENT_HSIZE], h_gen[ENT_HSIZE], h_idx[ENT_HSIZE];
+    static __thread uint32_t gen;
     if (!Truthy(s))
         return 0.0;
+    if (++gen == 0) { /* wrapped: old marks could look current */
+        memset(h_gen, 0, sizeof(h_gen));
+        gen = 1;
+    }
     size_t n = Utf8Decode(s, tl_cp, MAX_CODEPOINTS), nu = 0;
     for (size_t i = 0; i < n; i++) {
-        size_t j = 0;
-        while (j < nu && uniq[j] != tl_cp[i])
-            j++;
-        if (j == nu) {
-            uniq[nu] = tl_cp[i];
+        const uint32_t c = tl_cp[i];
+        uint32_t h = (c * 2654435761u) & (ENT_HSIZE - 1);
+        while (h_gen[h] == gen && h_cp[h] != c)
+            h = (h + 1) & (ENT_HSIZE - 1);
+        if (h_gen[h] != gen) { /* first occurrence */
+            h_gen[h] = gen;
+            h_cp[h] = c;
+            h_idx[h] = (uint32_t)nu;
             cnt[nu++] = 0;
         }
-        cnt[j]++;
+        cnt[h_idx[h]]++;
     }
     double sum = 0.0;
     for (size_t j = 0; j < nu; j++) {
