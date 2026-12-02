@@ -2307,6 +2307,17 @@ fi
     fi
     AC_SUBST([ndpi_comment])
 
+# ml-detect behavioural detection plugin (no external dependencies)
+    AC_ARG_ENABLE(ml-detect,
+           AS_HELP_STRING([--enable-ml-detect], [Build the ml-detect behavioural detection plugin]),
+           [enable_ml_detect=$enableval],[enable_ml_detect=no])
+    AS_IF([test "x$enable_ml_detect" = "xyes" && test "x$enable_shared" = "xno"], [
+        AC_MSG_ERROR([ml-detect cannot be enabled with --disable-shared])
+    ])
+    AM_CONDITIONAL([BUILD_ML_DETECT], [test "x$enable_ml_detect" = "xyes"])
+    AS_IF([test "x$enable_ml_detect" = "xyes"], [ml_detect_comment=""], [ml_detect_comment="#"])
+    AC_SUBST([ml_detect_comment])
+
     AC_ARG_ENABLE(warnings,
            AS_HELP_STRING([--enable-warnings], [Enable supported C compiler warnings]),[enable_warnings=$enableval],[enable_warnings=no])
     AS_IF([test "x$enable_warnings" = "xyes"], [
@@ -2589,6 +2600,7 @@ AC_CONFIG_FILES(plugins/Makefile)
 AC_CONFIG_FILES(plugins/pfring/Makefile)
 AC_CONFIG_FILES(plugins/napatech/Makefile)
 AC_CONFIG_FILES(plugins/ndpi/Makefile)
+AC_CONFIG_FILES(plugins/ml-detect/Makefile)
 
 AC_OUTPUT
 
@@ -2647,6 +2659,7 @@ SURICATA_BUILD_CONF="Suricata Configuration:
 
 Plugins:
   nDPI:                                    ${enable_ndpi}
+  ml-detect plugin:                        ${enable_ml_detect}
 
 Development settings:
   Coccinelle / spatch:                     ${enable_coccinelle}

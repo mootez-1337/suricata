@@ -1,0 +1,6 @@
+# Rules for the ml-detect plugin. ml.score is the highest ML score of a host's
+# flows over the last host-ttl seconds.
+#
+# Tier 1: alert on traffic from a host the model flagged. In IPS mode change
+# "alert" to "drop".
+alert ip any any -> any any (msg:"ML behavioural: traffic from host flagged by in-engine model"; requires: keyword ml.score; ml.score:>=0.864; threshold:type limit, track by_src, count 1, seconds 300; classtype:misc-attack; metadata:source ml-detect, model own-gbdt-eve-v2; sid:9000010; rev:2;)
