@@ -36,3 +36,22 @@ python3 -I onnx2c.py /path/to/gbdt_eve_vN.onnx -o ml_model.c
 
 The feature order in `ml-detect.c` (`EveVector`) must match the
 `features` list of the model card.
+
+## Tests
+
+suricata-verify tests live in the suricata-verify repository, branch
+`ml-detect-tests` (tests `ml-detect-*`: DNS tunnel, beacon, flow scoring,
+keywords, and invalid keyword values). They load the plugin from the build
+tree, so build first, then from the Suricata source directory:
+
+```sh
+python3 ../suricata-verify/run.py ml-detect
+```
+
+They are skipped when the plugin was not built.
+
+## Related
+
+`scripts/rulegen/` drafts signature rules with a local LLM and validates
+them with Suricata (load test and pcap tests). It is separate from this
+plugin: the plugin detects behaviour, rulegen helps write signatures.
