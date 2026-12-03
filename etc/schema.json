@@ -4090,6 +4090,69 @@
                 }
             }
         },
+        "ml": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "beacon": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "flows": {
+                            "type": "integer"
+                        },
+                        "interval": {
+                            "type": "number"
+                        },
+                        "interval_cv": {
+                            "type": "number"
+                        },
+                        "size_cv": {
+                            "type": "number"
+                        }
+                    }
+                },
+                "dest_host_detectors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "dest_host_score": {
+                    "type": "number"
+                },
+                "detector": {
+                    "type": "string"
+                },
+                "domain": {
+                    "type": "string"
+                },
+                "domains_in_window": {
+                    "type": "integer"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "queries_in_window": {
+                    "type": "integer"
+                },
+                "score": {
+                    "type": "number"
+                },
+                "src_host_detectors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "src_host_score": {
+                    "type": "number"
+                }
+            }
+        },
         "modbus": {
             "type": "object",
             "additionalProperties": false,

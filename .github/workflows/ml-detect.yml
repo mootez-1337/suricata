@@ -1,0 +1,87 @@
+name: ml-detect
+
+# Focused CI for the optional ml-detect plugin: build Suricata with
+# --enable-ml-detect and run the plugin's suricata-verify tests. Modelled on the
+# ubuntu-24-04 job in builds.yml (same prepare-deps artifact and dependency set).
+
+on:
+  push:
+    paths:
+      - 'plugins/ml-detect/**'
+      - 'scripts/ml-eval/**'
+      - '.github/workflows/ml-detect.yml'
+  pull_request:
+    paths:
+      - 'plugins/ml-detect/**'
+      - 'scripts/ml-eval/**'
+      - '.github/workflows/ml-detect.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare-deps:
+    uses: ./.github/workflows/prepare-deps.yml
+
+  build-and-test:
+    name: Build plugin and run suricata-verify
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    needs: [prepare-deps]
+    env:
+      RV: "1.89"
+    steps:
+      - name: Determine number of CPUs
+        run: echo CPUS=$(nproc --all) >> $GITHUB_ENV
+
+      - name: Install dependencies
+        run: |
+          apt update
+          apt -y install \
+                autoconf \
+                automake \
+                build-essential \
+                cargo-${RV} \
+                cbindgen \
+                git \
+                jq \
+                libjansson-dev \
+                libmagic-dev \
+                libnet1-dev \
+                libpcap-dev \
+                libpcre2-dev \
+                libtool \
+                libyaml-dev \
+                make \
+                python-is-python3 \
+                python3-yaml \
+                zlib1g-dev
+
+      - run: echo "/usr/lib/rust-${RV}/bin" >> $GITHUB_PATH
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: prep
+          path: prep
+      - run: tar xf prep/suricata-verify.tar.gz
+
+      - run: ./autogen.sh
+      - run: ./configure --enable-ml-detect
+      - run: make -j ${{ env.CPUS }}
+
+      - name: Plugin built
+        run: test -f plugins/ml-detect/.libs/ml-detect.so
+
+      - name: ml-detect suricata-verify tests
+        run: |
+          python3 ./suricata-verify/run.py -q --debug-failed \
+            ml-detect-keywords \
+            ml-detect-flow-score \
+            ml-detect-dns-tunnel \
+            ml-detect-beacon \
+            ml-detect-dga \
+            ml-detect-keyword-detector-invalid \
+            ml-detect-keyword-score-invalid

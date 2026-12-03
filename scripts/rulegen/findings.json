@@ -1,0 +1,26 @@
+[
+  {
+    "id": "log4shell",
+    "finding": "CVE-2021-44228 (Log4Shell): Apache Log4j2 JNDI lookup remote code execution. Attackers send strings like ${jndi:ldap://host/a} in HTTP headers such as User-Agent, which a vulnerable Java server logs and resolves. Detect the exploit attempt in inbound HTTP requests to our web servers.",
+    "attack_pcap": "log4shell.pcap",
+    "benign_pcaps": ["benign-http.pcap"]
+  },
+  {
+    "id": "shellshock",
+    "finding": "CVE-2014-6271 (Shellshock): GNU Bash executes commands appended to function definitions in environment variables. Attackers send HTTP headers starting with '() { :; };' followed by a command to CGI scripts. Detect the exploit attempt in inbound HTTP requests.",
+    "attack_pcap": "shellshock.pcap",
+    "benign_pcaps": ["benign-http.pcap"]
+  },
+  {
+    "id": "apache-traversal",
+    "finding": "CVE-2021-41773: path traversal in Apache HTTP Server 2.4.49. Attackers request URIs containing '.%2e/' sequences (URL-encoded dot) under /cgi-bin/ or /icons/ to read files outside the document root, e.g. /etc/passwd. Detect the exploit attempt in inbound HTTP requests.",
+    "attack_pcap": "apache-traversal.pcap",
+    "benign_pcaps": ["benign-http.pcap"]
+  },
+  {
+    "id": "spring4shell",
+    "finding": "CVE-2022-22965 (Spring4Shell): Spring Framework data binding allows remote code execution. Attackers send HTTP request parameters such as class.module.classLoader.resources.context.parent.pipeline.first.pattern to change the Tomcat access log and write a JSP web shell. Detect the exploit attempt in inbound HTTP requests.",
+    "attack_pcap": "spring4shell.pcap",
+    "benign_pcaps": ["benign-http.pcap"]
+  }
+]

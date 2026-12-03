@@ -1,0 +1,381 @@
+{
+ "model": "own-gbdt-eve",
+ "onnx": "gbdt_eve_v2.onnx",
+ "threshold": 0.864,
+ "target_fpr": 0.001,
+ "features": [
+  "proto_tcp",
+  "proto_udp",
+  "proto_icmp",
+  "dest_port",
+  "dest_port_lt1024",
+  "src_port_lt1024",
+  "app_none",
+  "app_failed",
+  "app_http",
+  "app_tls",
+  "app_dns",
+  "app_ssh",
+  "app_ftp",
+  "app_smtp",
+  "app_smb",
+  "app_dcerpc",
+  "app_krb5",
+  "app_ntp",
+  "app_dhcp",
+  "app_snmp",
+  "app_rdp",
+  "app_sip",
+  "app_quic",
+  "app_http2",
+  "app_mqtt",
+  "pkts_ts",
+  "pkts_tc",
+  "bytes_ts",
+  "bytes_tc",
+  "duration_s",
+  "log_bytes_s",
+  "log_pkts_s",
+  "mean_pkt_ts",
+  "mean_pkt_tc",
+  "ratio_bytes",
+  "ratio_pkts",
+  "tx_cnt",
+  "age",
+  "ts_fin",
+  "ts_syn",
+  "ts_rst",
+  "ts_psh",
+  "ts_ack",
+  "ts_urg",
+  "tc_fin",
+  "tc_syn",
+  "tc_rst",
+  "tc_psh",
+  "tc_ack",
+  "tc_urg",
+  "tcpstate_none",
+  "tcpstate_new",
+  "tcpstate_syn_sent",
+  "tcpstate_syn_recv",
+  "tcpstate_established",
+  "tcpstate_fin_wait1",
+  "tcpstate_fin_wait2",
+  "tcpstate_time_wait",
+  "tcpstate_last_ack",
+  "tcpstate_close_wait",
+  "tcpstate_closing",
+  "tcpstate_closed",
+  "dns_qlen",
+  "dns_entropy",
+  "dns_labels",
+  "dns_rcode_nx",
+  "tls_sni_len",
+  "tls_sni_entropy",
+  "tls_no_sni",
+  "http_url_len",
+  "http_status",
+  "http_ua_len",
+  "h_flows_60s",
+  "h_dports_60s",
+  "h_dsts_60s",
+  "h_fail_ratio_60s",
+  "pair_flows_60s"
+ ],
+ "train": [
+  "data/cic2018/npz/Friday-02-03-2018_172.31.64.71.npz",
+  "data/cic2018/npz/Friday-02-03-2018_172.31.64.81.npz",
+  "data/cic2018/npz/Friday-02-03-2018_172.31.64.95.npz",
+  "data/cic2018/npz/Friday-02-03-2018_172.31.64.99.npz",
+  "data/cic2018/npz/Friday-02-03-2018_172.31.65.70.npz",
+  "data/cic2018/npz/Friday-02-03-2018_172.31.67.75.npz",
+  "data/cic2018/npz/Friday-02-03-2018_172.31.69.10.npz",
+  "data/cic2018/npz/Friday-02-03-2018_172.31.69.30.npz",
+  "data/cic2018/npz/Friday-02-03-2018_172.31.69.6.npz",
+  "data/cic2018/npz/Friday-16-02-2018_172.31.65.64.npz",
+  "data/cic2018/npz/Friday-16-02-2018_172.31.65.77.npz",
+  "data/cic2018/npz/Friday-16-02-2018_172.31.66.119.npz",
+  "data/cic2018/npz/Friday-16-02-2018_172.31.66.11.npz",
+  "data/cic2018/npz/Friday-16-02-2018_172.31.66.19.npz",
+  "data/cic2018/npz/Friday-16-02-2018_172.31.66.90.npz",
+  "data/cic2018/npz/Friday-16-02-2018_172.31.69.25.npz",
+  "data/cic2018/npz/Thursday-15-02-2018_172.31.64.124.npz",
+  "data/cic2018/npz/Thursday-15-02-2018_172.31.64.24.npz",
+  "data/cic2018/npz/Thursday-15-02-2018_172.31.64.72.npz",
+  "data/cic2018/npz/Thursday-15-02-2018_172.31.65.56.npz",
+  "data/cic2018/npz/Thursday-15-02-2018_172.31.65.98.npz",
+  "data/cic2018/npz/Thursday-15-02-2018_172.31.67.17.npz",
+  "data/cic2018/npz/Thursday-15-02-2018_172.31.69.25.npz",
+  "data/cic2018/npz/Wednesday-14-02-2018_172.31.64.124.npz",
+  "data/cic2018/npz/Wednesday-14-02-2018_172.31.64.24.npz",
+  "data/cic2018/npz/Wednesday-14-02-2018_172.31.64.72.npz",
+  "data/cic2018/npz/Wednesday-14-02-2018_172.31.65.56.npz",
+  "data/cic2018/npz/Wednesday-14-02-2018_172.31.65.98.npz",
+  "data/cic2018/npz/Wednesday-14-02-2018_172.31.67.17.npz",
+  "data/cic2018/npz/Wednesday-14-02-2018_172.31.69.25.npz",
+  "data/cic2018/npz/Wednesday-21-02-2018_172.31.64.45.npz",
+  "data/cic2018/npz/Wednesday-21-02-2018_172.31.65.126.npz",
+  "data/cic2018/npz/Wednesday-21-02-2018_172.31.65.47.npz",
+  "data/cic2018/npz/Wednesday-21-02-2018_172.31.65.67.npz",
+  "data/cic2018/npz/Wednesday-21-02-2018_172.31.65.87.npz",
+  "data/cic2018/npz/Wednesday-21-02-2018_172.31.69.13.npz",
+  "data/cic2018/npz/Wednesday-21-02-2018_172.31.69.28.npz",
+  "data/cic2018/npz/Wednesday-28-02-2018_172.31.64.87.npz",
+  "data/cic2018/npz/Wednesday-28-02-2018_172.31.65.121.npz",
+  "data/cic2018/npz/Wednesday-28-02-2018_172.31.65.33.npz",
+  "data/cic2018/npz/Wednesday-28-02-2018_172.31.66.85.npz",
+  "data/cic2018/npz/Wednesday-28-02-2018_172.31.66.8.npz",
+  "data/cic2018/npz/Wednesday-28-02-2018_172.31.68.12.npz",
+  "data/cic2018/npz/Wednesday-28-02-2018_172.31.69.22.npz",
+  "data/cic2018/npz/Wednesday-28-02-2018_172.31.69.24.npz",
+  "data/cic2018/npz/Wednesday-28-02-2018_172.31.69.7.npz"
+ ],
+ "extra_benign": [],
+ "zero_features": "",
+ "trees": 261,
+ "results": {
+  "validation": {
+   "flows": 303618,
+   "attacks": 201836,
+   "auc": 1.0,
+   "fpr": 0.00099,
+   "false_positives": 101,
+   "recall_sig_only": 0.0002,
+   "recall_ml_on_sig_missed": 1.0,
+   "recall_sig_or_ml": 1.0,
+   "per_class": {
+    "Botnet Ares": {
+     "n": 9460,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "Botnet Ares - Attempted": {
+     "n": 8,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "DDoS-HOIC": {
+     "n": 49992,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "DDoS-LOIC-UDP": {
+     "n": 32,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "DoS GoldenEye": {
+     "n": 4511,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "DoS GoldenEye - Attempted": {
+     "n": 870,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "DoS Hulk": {
+     "n": 49976,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "DoS Slowloris": {
+     "n": 978,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "DoS Slowloris - Attempted": {
+     "n": 462,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "FTP-BruteForce - Attempted": {
+     "n": 59794,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "Infiltration - Dropbox Download": {
+     "n": 11,
+     "sig": 0.091,
+     "ml": 0.909,
+     "sig_or_ml": 0.909
+    },
+    "Infiltration - Dropbox Download - Attempted": {
+     "n": 1,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "Infiltration - NMAP Portscan": {
+     "n": 6897,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "SSH-BruteForce": {
+     "n": 18844,
+     "sig": 0.0,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    }
+   }
+  },
+  "lab": {
+   "flows": 10064,
+   "attacks": 9909,
+   "auc": 0.9623,
+   "fpr": 0.34194,
+   "false_positives": 53,
+   "recall_sig_only": 0.0021,
+   "recall_ml_on_sig_missed": 0.9861,
+   "recall_sig_or_ml": 0.9862,
+   "per_class": {
+    "bruteforce_http": {
+     "n": 142,
+     "sig": 0.014,
+     "ml": 0.951,
+     "sig_or_ml": 0.951
+    },
+    "bruteforce_ssh": {
+     "n": 6,
+     "sig": 0.167,
+     "ml": 0.833,
+     "sig_or_ml": 0.833
+    },
+    "dos_http_flood": {
+     "n": 2012,
+     "sig": 0.0,
+     "ml": 0.994,
+     "sig_or_ml": 0.994
+    },
+    "dos_slowloris": {
+     "n": 150,
+     "sig": 0.0,
+     "ml": 0.96,
+     "sig_or_ml": 0.96
+    },
+    "dos_syn_flood": {
+     "n": 4000,
+     "sig": 0.0,
+     "ml": 0.979,
+     "sig_or_ml": 0.979
+    },
+    "exfil_dns_tunnel": {
+     "n": 299,
+     "sig": 0.0,
+     "ml": 0.936,
+     "sig_or_ml": 0.936
+    },
+    "scan_connect": {
+     "n": 2000,
+     "sig": 0.001,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "scan_syn": {
+     "n": 1000,
+     "sig": 0.005,
+     "ml": 1.0,
+     "sig_or_ml": 1.0
+    },
+    "scan_udp": {
+     "n": 288,
+     "sig": 0.021,
+     "ml": 0.972,
+     "sig_or_ml": 0.979
+    },
+    "scan_version": {
+     "n": 12,
+     "sig": 0.333,
+     "ml": 0.75,
+     "sig_or_ml": 0.75
+    }
+   }
+  },
+  "live_benign": {
+   "flows": 1897,
+   "attacks": 0,
+   "fpr": 0.26516,
+   "false_positives": 503
+  }
+ },
+ "top_features": [
+  "tx_cnt",
+  "pair_flows_60s",
+  "h_dsts_60s",
+  "dest_port",
+  "h_flows_60s",
+  "log_bytes_s",
+  "h_dports_60s",
+  "http_status",
+  "log_pkts_s",
+  "mean_pkt_ts",
+  "mean_pkt_tc",
+  "http_ua_len",
+  "dest_port_lt1024",
+  "duration_s",
+  "h_fail_ratio_60s"
+ ],
+ "threshold_training": 0.009779454208910465,
+ "calibration": {
+  "benign": "data/live_benign_clean.npz",
+  "cal_frac": 0.5,
+  "quantile": 1.0,
+  "margin": 1.5,
+  "seed": 0,
+  "results": {
+   "local_benign_heldout": {
+    "flows": 753,
+    "fpr": 0.0,
+    "false_positives": 0
+   },
+   "lab": {
+    "flows": 10064,
+    "attacks": 9909,
+    "recall_sig_only": 0.0021,
+    "recall_sig_or_ml": 0.4555,
+    "fpr": 0.0,
+    "per_class": {
+     "BENIGN": 0.026,
+     "bruteforce_http": 0.021,
+     "bruteforce_ssh": 0.167,
+     "dos_http_flood": 0.762,
+     "dos_slowloris": 0.0,
+     "dos_syn_flood": 0.0,
+     "exfil_dns_tunnel": 0.0,
+     "scan_connect": 0.986,
+     "scan_syn": 0.995,
+     "scan_udp": 0.021,
+     "scan_version": 0.333
+    }
+   },
+   "live_scan": {
+    "flows": 433,
+    "attacks": 433,
+    "recall_sig_only": 0.0,
+    "recall_sig_or_ml": 0.0,
+    "fpr": null,
+    "per_class": {
+     "live_portscan_8080-8085": 0.0
+    }
+   }
+  }
+ },
+ "tiers": {
+  "alert": 0.864,
+  "event": 0.1324,
+  "how": "alert = 1.5 x max score on half of local clean benign (0% local FP); event = 99th percentile (1% local FP budget)",
+  "benign": "data/live_benign_clean.npz",
+  "seed": 0
+ }
+}

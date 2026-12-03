@@ -1,0 +1,11 @@
+# Rules for the ml-detect plugin. ml.score is the highest ML score of a host's
+# flows over the last host-ttl seconds.
+#
+# Tier 1: alert on traffic from a host the model flagged. In IPS mode change
+# "alert" to "drop".
+alert ip any any -> any any (msg:"ML behavioural: traffic from host flagged by in-engine model"; requires: keyword ml.score; ml.score:>=0.864; threshold:type limit, track by_src, count 1, seconds 300; classtype:misc-attack; metadata:source ml-detect, model own-gbdt-eve-v2; sid:9000010; rev:2;)
+
+# Behavioural detectors (no model involved): see ml.detector in the docs.
+alert ip any any -> any any (msg:"ML behavioural: DNS tunnelling from host"; requires: keyword ml.detector; ml.detector:dns_tunnel; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; metadata:source ml-detect, detector dns_tunnel; sid:9000011; rev:1;)
+alert ip any any -> any any (msg:"ML behavioural: beaconing from host"; requires: keyword ml.detector; ml.detector:beacon; threshold:type limit, track by_src, count 1, seconds 300; classtype:trojan-activity; metadata:source ml-detect, detector beacon; sid:9000012; rev:1;)
+alert ip any any -> any any (msg:"ML behavioural: DGA domains from host"; requires: keyword ml.detector; ml.detector:dga; threshold:type limit, track by_src, count 1, seconds 300; classtype:trojan-activity; metadata:source ml-detect, detector dga; sid:9000013; rev:1;)
