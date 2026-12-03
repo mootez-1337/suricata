@@ -805,14 +805,25 @@ static void OnDnsDetect(const json_t *ev, SCJsonBuilder *jb)
         return;
     char base[256];
     const int n = MlBehavDnsRequest(src, q, t, base, sizeof(base));
-    if (n == 0)
+    if (n > 0) {
+        SCJbOpenObject(jb, "ml");
+        SCJbSetString(jb, "detector", ML_DET_NAMES[ML_DET_DNS_TUNNEL]);
+        SCJbSetString(jb, "domain", base);
+        SCJbSetUint(jb, "queries_in_window", (uint64_t)n);
+        SCJbClose(jb);
+        HostVerdictSet(src, t, -1.0f, ML_DET_DNS_TUNNEL);
+        return;
+    }
+    char dom[256];
+    const int nd = MlBehavDnsDga(src, q, t, dom, sizeof(dom));
+    if (nd == 0)
         return;
     SCJbOpenObject(jb, "ml");
-    SCJbSetString(jb, "detector", ML_DET_NAMES[ML_DET_DNS_TUNNEL]);
-    SCJbSetString(jb, "domain", base);
-    SCJbSetUint(jb, "queries_in_window", (uint64_t)n);
+    SCJbSetString(jb, "detector", ML_DET_NAMES[ML_DET_DGA]);
+    SCJbSetString(jb, "domain", dom);
+    SCJbSetUint(jb, "domains_in_window", (uint64_t)nd);
     SCJbClose(jb);
-    HostVerdictSet(src, t, -1.0f, ML_DET_DNS_TUNNEL);
+    HostVerdictSet(src, t, -1.0f, ML_DET_DGA);
 }
 
 static void OnAppLayer(const json_t *ev, const char *et, Flow *f)
@@ -1228,7 +1239,7 @@ static int MlDetectorSetup(DetectEngineCtx *de_ctx, Signature *s, const char *ar
     return 0;
 bad:
     SCFree(d);
-    SCLogError("ml.detector: invalid argument \"%s\" (expected dns_tunnel or beacon, "
+    SCLogError("ml.detector: invalid argument \"%s\" (expected dns_tunnel, beacon or dga, "
                "optionally followed by ,src ,dst or ,either)",
             arg ? arg : "");
     return -1;

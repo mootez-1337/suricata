@@ -42,7 +42,7 @@
 
 #include "ml-behav.h"
 
-const char *const ML_DET_NAMES[ML_DET_COUNT] = { "dns_tunnel", "beacon" };
+const char *const ML_DET_NAMES[ML_DET_COUNT] = { "dns_tunnel", "beacon", "dga" };
 
 /* flows judged per decision (beacon.history) is at most BEACON_MAX_HISTORY; up to
  * BEACON_STORE starts are kept so that a flow created late by a lagging worker
@@ -65,6 +65,13 @@ static struct {
     double beacon_min_interval, beacon_max_interval;
     double beacon_max_interval_cv, beacon_max_size_cv;
     intmax_t beacon_max_entries;
+
+    bool dga_enabled;
+    double dga_window;
+    intmax_t dga_min_sld_len;
+    double dga_min_entropy;
+    intmax_t dga_threshold;
+    intmax_t dga_max_entries;
 } bcfg = {
     .dns_enabled = true,
     .dns_window = 60.0,
@@ -82,6 +89,13 @@ static struct {
     .beacon_max_interval_cv = 0.25,
     .beacon_max_size_cv = 0.3,
     .beacon_max_entries = 50000,
+
+    .dga_enabled = true,
+    .dga_window = 60.0,
+    .dga_min_sld_len = 10,
+    .dga_min_entropy = 3.2,
+    .dga_threshold = 10,
+    .dga_max_entries = 50000,
 };
 
 /* services that are periodic by design */
@@ -109,6 +123,7 @@ typedef struct {
 
 static LruTable dns_tab = { .val_size = 0, .lock = PTHREAD_MUTEX_INITIALIZER };
 static LruTable beacon_tab = { .val_size = 0, .lock = PTHREAD_MUTEX_INITIALIZER };
+static LruTable dga_tab = { .val_size = 0, .lock = PTHREAD_MUTEX_INITIALIZER };
 
 static uint64_t StrHash(const char *s)
 {
@@ -266,6 +281,73 @@ int MlBehavDnsRequest(const char *client, const char *qname, double t, char *bas
     pthread_mutex_unlock(&dns_tab.lock);
     if (fired && base)
         strlcpy(base, p, base_len);
+    return fired;
+}
+
+/* ----------------------------------------------------------------- dga
+ * Per client and window, count distinct registrable domains (last two labels)
+ * whose second-level label is long and high-entropy. A DGA client reaches many
+ * such domains; a normal client reaches few. Keyed on the client only, so one
+ * query to each of many random domains is caught, which the tunnel detector
+ * (keyed on client+parent) is not built to see. */
+#define DGA_WINDOW_MAX 64
+typedef struct {
+    double start;
+    int n;                        /* distinct DGA-like registrable domains this window */
+    uint64_t dom[DGA_WINDOW_MAX]; /* their hashes, for dedup */
+} DgaWin;
+
+int MlBehavDnsDga(const char *client, const char *qname, double t, char *dom, size_t dom_len)
+{
+    if (!bcfg.dga_enabled || client == NULL || qname == NULL)
+        return 0;
+    char q[512];
+    if (strlcpy(q, qname, sizeof(q)) >= sizeof(q))
+        return 0;
+    size_t len = strlen(q);
+    while (len && q[len - 1] == '.')
+        q[--len] = '\0';
+    /* registrable domain = last two labels; second-level label = the left one */
+    char *tld = strrchr(q, '.');
+    if (tld == NULL) /* a single label, e.g. "localhost": no registrable domain */
+        return 0;
+    char *sld = tld;
+    while (sld > q && sld[-1] != '.')
+        sld--;
+    const size_t sld_len = (size_t)(tld - sld); /* length of the second-level label */
+    char label[256];
+    if (sld_len == 0 || sld_len >= sizeof(label))
+        return 0;
+    memcpy(label, sld, sld_len);
+    label[sld_len] = '\0';
+    if (MlStrLen(label) < (double)bcfg.dga_min_sld_len || MlEntropy(label) < bcfg.dga_min_entropy)
+        return 0;
+    const uint64_t dh = StrHash(sld); /* hash of the registrable domain "sld.tld" */
+
+    int fired = 0;
+    pthread_mutex_lock(&dga_tab.lock);
+    LruEnt *e = LruUpsert(&dga_tab, client, t, bcfg.dga_window, bcfg.dga_max_entries);
+    if (e) {
+        DgaWin *w = e->val;
+        if (w->n == 0 || t - w->start > bcfg.dga_window) {
+            w->start = t;
+            w->n = 0;
+        }
+        bool seen = false;
+        for (int i = 0; i < w->n; i++) {
+            if (w->dom[i] == dh) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen && w->n < DGA_WINDOW_MAX)
+            w->dom[w->n++] = dh;
+        if (w->n >= bcfg.dga_threshold)
+            fired = w->n;
+    }
+    pthread_mutex_unlock(&dga_tab.lock);
+    if (fired && dom)
+        strlcpy(dom, sld, dom_len); /* an example registrable domain */
     return fired;
 }
 
@@ -440,6 +522,7 @@ void MlBehavReadConfig(void)
     int b;
     dns_tab.val_size = sizeof(DnsWin);
     beacon_tab.val_size = sizeof(BeaconHist);
+    dga_tab.val_size = sizeof(DgaWin);
 
     if (SCConfGetBool("ml-detect.dns-tunnel.enabled", &b) == 1)
         bcfg.dns_enabled = b;
@@ -461,6 +544,14 @@ void MlBehavReadConfig(void)
     GetInt("ml-detect.beacon.max-entries", &bcfg.beacon_max_entries, 1, INTMAX_MAX);
     if (bcfg.beacon_min_flows > bcfg.beacon_history)
         bcfg.beacon_min_flows = bcfg.beacon_history;
+
+    if (SCConfGetBool("ml-detect.dga.enabled", &b) == 1)
+        bcfg.dga_enabled = b;
+    GetDouble("ml-detect.dga.window", &bcfg.dga_window);
+    GetInt("ml-detect.dga.min-sld-length", &bcfg.dga_min_sld_len, 1, 255);
+    GetDouble("ml-detect.dga.min-entropy", &bcfg.dga_min_entropy);
+    GetInt("ml-detect.dga.threshold", &bcfg.dga_threshold, 1, DGA_WINDOW_MAX);
+    GetInt("ml-detect.dga.max-entries", &bcfg.dga_max_entries, 1, INTMAX_MAX);
 }
 
 void MlBehavLogConfig(void)
@@ -474,4 +565,8 @@ void MlBehavLogConfig(void)
                     "%.0f-%.0fs, interval cv <= %.2f, size cv <= %.2f",
                 bcfg.beacon_min_flows, bcfg.beacon_history, bcfg.beacon_min_interval,
                 bcfg.beacon_max_interval, bcfg.beacon_max_interval_cv, bcfg.beacon_max_size_cv);
+    if (bcfg.dga_enabled)
+        SCLogNotice("ml-detect: dga detector: >= %jd distinct registrable domains per %.0fs per "
+                    "client with second-level label >= %jd chars and entropy >= %.2f",
+                bcfg.dga_threshold, bcfg.dga_window, bcfg.dga_min_sld_len, bcfg.dga_min_entropy);
 }

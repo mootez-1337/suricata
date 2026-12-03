@@ -24,7 +24,7 @@ How it works:
 Flows that a signature already alerted on are not scored; their label is
 ``signature``.
 
-Two rule-based behavioural detectors cover patterns the per-flow model
+Three rule-based behavioural detectors cover patterns the per-flow model
 cannot see:
 
 - **dns_tunnel**: runs on every DNS request as it is logged. Per client and
@@ -40,6 +40,13 @@ cannot see:
   regular (low coefficient of variation). Ports and protocols that are
   periodic by design (DNS, NTP, DHCP, NetBIOS, SSDP, mDNS, LLMNR) are
   skipped.
+- **dga**: runs on every DNS request. Per client and window, it counts the
+  distinct registrable domains (the last two labels) whose second-level
+  label is long and has high character entropy. Malware using a domain
+  generation algorithm queries many random-looking domains; a normal client
+  reaches few distinct such domains in a window. From ``threshold`` distinct
+  domains on, the detector fires. It is the complement of dns_tunnel, which
+  counts repeated high-entropy subdomains of one parent domain.
 
 A host flagged by a detector stays flagged for ``host-ttl`` seconds; the
 ``ml.detector`` keyword matches on it.
@@ -128,6 +135,19 @@ All settings are optional:
       # dropped. About 0.5 KB each.
       max-entries: 50000
 
+    dga:
+      enabled: yes
+      # Fixed counting window in seconds
+      window: 60
+      # Only registrable domains whose second-level label is at least this
+      # long, with at least this entropy (bits per character), are counted
+      min-sld-length: 10
+      min-entropy: 3.2
+      # Fire from this many distinct such domains per window (at most 64)
+      threshold: 10
+      # Clients tracked; least recently used dropped
+      max-entries: 50000
+
 The default thresholds of the model were calibrated on benign traffic of
 one network, and the detector defaults come from tests on lab traffic.
 Calibrate them on your own network's benign traffic before relying on them.
@@ -158,6 +178,13 @@ DNS request records that made the DNS tunnel detector fire get:
 .. code-block:: json
 
   "ml": {"detector": "dns_tunnel", "domain": "evil-c2.net", "queries_in_window": 30}
+
+DNS request records that made the DGA detector fire get an example of the
+random-looking domains and the distinct count in the window:
+
+.. code-block:: json
+
+  "ml": {"detector": "dga", "domain": "kq3v9z7xw1m8.com", "domains_in_window": 10}
 
 Alert records get the scores of the hosts involved and the detectors that
 flagged them, when there is any:
@@ -212,14 +239,15 @@ Syntax::
 
   ml.detector:<detector>[,src|dst|either];
 
-``<detector>`` is ``dns_tunnel`` or ``beacon``. The source host is checked
-by default; ``dst`` checks the destination host and ``either`` matches if
-either host was flagged.
+``<detector>`` is ``dns_tunnel``, ``beacon`` or ``dga``. The source host is
+checked by default; ``dst`` checks the destination host and ``either``
+matches if either host was flagged.
 
 Examples::
 
   ml.detector:dns_tunnel;
   ml.detector:beacon,either;
+  ml.detector:dga;
 
 Example rules (shipped in ``plugins/ml-detect/ml-detect.rules``):
 
@@ -230,6 +258,10 @@ Example rules (shipped in ``plugins/ml-detect/ml-detect.rules``):
 .. container:: example-rule
 
   alert ip any any -> any any (msg:"ML behavioural: beaconing from host"; requires: keyword ml.detector; ml.detector:beacon; threshold:type limit, track by_src, count 1, seconds 300; classtype:trojan-activity; sid:9000012; rev:1;)
+
+.. container:: example-rule
+
+  alert ip any any -> any any (msg:"ML behavioural: DGA domains from host"; requires: keyword ml.detector; ml.detector:dga; threshold:type limit, track by_src, count 1, seconds 300; classtype:trojan-activity; sid:9000013; rev:1;)
 
 The beacon detector fires when a connection starts, so the beacon rule
 matches the packets of the very connection that completed the pattern.
@@ -253,5 +285,11 @@ Limitations
 - When reading a pcap much faster than real time, worker threads can lag
   far behind each other and some connection starts arrive too late to be
   used. The beacon detector still fires, on fewer connections.
+- The dga detector approximates the registrable domain as the last two
+  labels, so a domain under a multi-label public suffix (``example.co.uk``)
+  is keyed on ``co.uk``. It counts query names only, not NXDOMAIN
+  responses, so a client that legitimately reaches many distinct
+  random-looking hostnames (some CDNs, cloud storage) can match it; raise
+  ``dga.threshold`` or use ``pass`` rules for them.
 - The model was trained on CSE-CIC-IDS2018. Traffic that differs a lot from
   that dataset can raise false positives; tune the thresholds locally.

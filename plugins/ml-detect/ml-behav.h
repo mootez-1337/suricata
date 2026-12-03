@@ -33,6 +33,7 @@
 enum {
     ML_DET_DNS_TUNNEL = 0,
     ML_DET_BEACON,
+    ML_DET_DGA,
     ML_DET_COUNT,
 };
 
@@ -55,6 +56,20 @@ void MlBehavLogConfig(void);
  *         fires, 0 otherwise
  */
 int MlBehavDnsRequest(const char *client, const char *qname, double t, char *base, size_t base_len);
+
+/**
+ * \brief Feed one DNS request to the DGA detector.
+ *
+ * Counts distinct registrable domains (last two labels) whose second-level
+ * label is long and high-entropy, per client and window. Malware using a domain
+ * generation algorithm queries many random-looking domains; a normal client
+ * reaches few distinct such domains in a window. This is the complement of the
+ * tunnel detector, which counts repeated high-entropy subdomains of ONE parent.
+ *
+ * \param dom receives an example registrable domain on a hit
+ * \retval number of distinct DGA-like domains in the window if it fires, else 0
+ */
+int MlBehavDnsDga(const char *client, const char *qname, double t, char *dom, size_t dom_len);
 
 /* pair key: family, src[16], dst[16], dport[2], proto */
 #define ML_BEACON_KEY_LEN 36
